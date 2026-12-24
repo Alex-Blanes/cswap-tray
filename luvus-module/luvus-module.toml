@@ -1,0 +1,80 @@
+id = "alex.cswap"
+name = "cswap en la barra"
+version = "0.2.0"
+min_luvus_version = "0.11.0"
+description = "Cuenta activa de Claude (cswap), uso 5h/7d, clic para rotar y guía de re-login cuando una cuenta caduca."
+platforms = ["linux", "windows"]
+
+[[bars]]
+id = "cswap"
+title = "cswap"
+region = "top-right"
+priority = 70
+
+# luvus no tiene temporizador: el arranque lanza un demonio (uno solo) que lee
+# `cswap list --json` cada 60 s y empuja el widget.
+#
+# Los ids de acción y de panel no pueden repetirse, así que cada plataforma tiene
+# los suyos: los de Windows llevan el sufijo «-win» (cswap.py elige el que toca).
+# En Windows se usa `py -3` (py.exe está en C:\Windows) porque `python3` puede ser
+# el alias de la Microsoft Store.
+
+# --- Linux ---
+[[startup]]
+platforms = ["linux"]
+command = ["python3", "cswap.py", "start"]
+
+[[actions]]
+id = "refresh"
+platforms = ["linux"]
+title = "Refrescar cswap"
+command = ["python3", "cswap.py", "once"]
+
+[[actions]]
+id = "switch"
+platforms = ["linux"]
+title = "Rotar a la siguiente cuenta de Claude (cswap switch)"
+command = ["python3", "cswap.py", "switch"]
+
+[[actions]]
+id = "relogin"
+platforms = ["linux"]
+title = "Re-login de la cuenta caducada (guía)"
+command = ["python3", "cswap.py", "relogin"]
+
+[[panes]]
+id = "relogin"
+platforms = ["linux"]
+title = "Re-login cswap"
+placement = "tab"
+command = ["python3", "cswap.py", "guide"]
+
+# --- Windows ---
+[[startup]]
+platforms = ["windows"]
+command = ["py", "-3", "cswap.py", "start"]
+
+[[actions]]
+id = "refresh-win"
+platforms = ["windows"]
+title = "Refrescar cswap"
+command = ["py", "-3", "cswap.py", "once"]
+
+[[actions]]
+id = "switch-win"
+platforms = ["windows"]
+title = "Rotar a la siguiente cuenta de Claude (cswap switch)"
+command = ["py", "-3", "cswap.py", "switch"]
+
+[[actions]]
+id = "relogin-win"
+platforms = ["windows"]
+title = "Re-login de la cuenta caducada (guía)"
+command = ["py", "-3", "cswap.py", "relogin"]
+
+[[panes]]
+id = "relogin-win"
+platforms = ["windows"]
+title = "Re-login cswap"
+placement = "tab"
+command = ["py", "-3", "cswap.py", "guide"]

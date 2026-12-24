@@ -67,6 +67,25 @@ Todo se dibuja en tiempo de ejecución: sin imágenes ni fuentes externas.
 - [claude-swap](https://github.com/realiti4/claude-swap) instalado y con al menos
   una cuenta añadida (`uv tool install claude-swap` y luego `cswap add`)
 
+## Módulo de luvus (widget de barra)
+
+`luvus-module/` es un módulo de [luvus](https://github.com/RizRiyz/luvus) que muestra en
+la barra superior la cuenta activa (alias o «cuenta N»), su consumo 5h/7d y un aviso de
+re-login, en Linux y en Windows. Clic en la cuenta: rota a la siguiente; clic en el aviso:
+abre la guía de re-login (los mismos pasos que `scripts/relogin.ps1`, escrita una sola vez
+en Python para los dos sistemas). Necesita `cswap` y, en Windows, el lanzador `py`.
+
+```
+luvus module install Alex-Blanes/cswap-tray/luvus-module
+luvus module update  Alex-Blanes/cswap-tray/luvus-module   # después; con --ref <rama> para probar una rama
+```
+
+Un proceso en segundo plano relee `cswap list --json` cada minuto. Se aparta cuando un
+luvus nuevo lanza otro y se cierra solo si luvus no responde en 10 minutos. La guía avisa
+de que cambiar de cuenta afecta a todos los Claude Code abiertos en el equipo; si el tray
+ya guardó el token nuevo, lo da por bueno y termina.
+`python3 luvus-module/cswap.py --selftest` pasa las pruebas (sin red ni cswap).
+
 ## Compilar
 
 ```powershell
