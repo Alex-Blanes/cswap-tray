@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Módulo luvus alex.cswap: widget de barra con la cuenta activa de cswap (Linux y Windows).
 Solo stdlib, Python 3.9+. Nunca se imprimen emails ni organizaciones: solo alias o «cuenta N»."""
-import json, os, shutil, subprocess, sys, time, uuid
+import json, os, re, shutil, subprocess, sys, time, uuid
 from datetime import datetime, timezone
 
 INTERVALO = 60      # s entre lecturas de cswap
@@ -39,7 +39,10 @@ def cswap(*args, timeout=60, stdin=subprocess.DEVNULL):
 
 
 def snapshot():
-    return json.loads(cswap("list", "--json").stdout)
+    r = cswap("list", "--json")
+    if r.returncode or not r.stdout.strip():
+        raise RuntimeError("cswap list ha devuelto %s: %s" % (r.returncode, r.stderr.strip()[-600:]))
+    return json.loads(r.stdout)
 
 
 def vivo():
@@ -118,9 +121,23 @@ def push(segs):
 def once():
     try:
         segs = segmentos(snapshot())
-    except Exception:
+        anotar("")
+    except Exception as e:
         segs = [{"type": "text", "text": "cswap ?", "tone": "muted"}]
+        anotar("%s: %s" % (type(e).__name__, e))
     return push(segs)
+
+
+def anotar(error):
+    """Motivo del último «cswap ?» en el estado del módulo y en `luvus module log`; nunca correos."""
+    error = re.sub(r"[^\s@\"'<>]+@[^\s@\"'<>]+", "<correo>", error)
+    if error:
+        print(error, file=sys.stderr)
+    try:
+        with open(os.path.join(STATE, "error.txt"), "w", encoding="utf-8") as f:
+            f.write(error)
+    except OSError:
+        pass
 
 
 def token_actual():
@@ -308,6 +325,12 @@ def selftest():
         daemon("viejo")
         assert time.monotonic() - t0 < 1          # relevo: sale en el acto
         globals()["once"], globals()["push"] = real_once, real_push
+    # El motivo de un «cswap ?» queda escrito, sin correos.
+    with tempfile.TemporaryDirectory() as d:
+        STATE = d
+        with contextlib.redirect_stderr(io.StringIO()):
+            anotar("RuntimeError: falla x@example.com (código 1)")
+        assert open(os.path.join(d, "error.txt"), encoding="utf-8").read() == "RuntimeError: falla <correo> (código 1)"
     # Guía con un cswap de mentira: cada escenario devuelve las llamadas hechas y lo impreso.
     def guia_falsa(live, add_arregla, tray_antes=False):
         est, llamadas = {"viva": False, "live": live, "n": 0}, []
