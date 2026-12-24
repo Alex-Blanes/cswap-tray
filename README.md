@@ -64,6 +64,26 @@ Everything is drawn at runtime: no image assets, no external font.
 - [claude-swap](https://github.com/realiti4/claude-swap) installed with at least
   one account added (`uv tool install claude-swap`, then `cswap add`)
 
+## luvus module (bar widget)
+
+`luvus-module/` is a [luvus](https://github.com/RizRiyz/luvus) module that shows the
+active account (alias or "account N"), its 5h/7d usage and a re-login badge in the
+luvus top bar, on Linux and Windows. Click the account to rotate to the next one;
+click the badge to open the re-login guide (the same steps as `scripts/relogin.ps1`,
+in Spanish, written once in Python for both systems). Needs `cswap` and, on
+Windows, the `py` launcher.
+
+```
+luvus module install Alex-Blanes/cswap-tray/luvus-module
+luvus module update  Alex-Blanes/cswap-tray/luvus-module   # later; add --ref <branch> to try a branch
+```
+
+A background process re-reads `cswap list --json` every minute. It steps aside when
+a newer luvus session starts one, and exits on its own if luvus stops answering for
+10 minutes. The guide warns that switching accounts affects every Claude Code open on
+the machine; if the tray already saved the new token it accepts that and stops.
+`python3 luvus-module/cswap.py --selftest` runs the tests (no network, no cswap).
+
 ## Build
 
 ```powershell
