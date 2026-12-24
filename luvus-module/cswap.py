@@ -29,7 +29,10 @@ def ruta_luvus(env=None):
 
 
 def ruta_cswap():
-    return shutil.which("cswap") or os.path.join(os.path.expanduser("~"), ".local", "bin", "cswap" + (".exe" if WIN else ""))
+    # Con «.exe»: Windows busca antes en la carpeta actual y .PY suele estar en PATHEXT, así que
+    # «cswap» a secas encontraba este mismo cswap.py (WinError 193).
+    exe = "cswap.exe" if WIN else "cswap"
+    return shutil.which(exe) or os.path.join(os.path.expanduser("~"), ".local", "bin", exe)
 
 
 def cswap(*args, timeout=60, stdin=subprocess.DEVNULL):
