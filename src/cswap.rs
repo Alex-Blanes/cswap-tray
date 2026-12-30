@@ -67,6 +67,15 @@ impl Account {
         }
     }
 
+    /// The window [`Self::window`] reads, to correct it.
+    pub fn window_mut(&mut self, window: Win) -> Option<&mut Window> {
+        let u = self.usage.as_mut().or(self.last_good_usage.as_mut())?;
+        match window {
+            Win::FiveHour => u.five_hour.as_mut(),
+            Win::SevenDay => u.seven_day.as_mut(),
+        }
+    }
+
     /// Usage of the window that binds first: the one deciding whether the
     /// account is spent, be it the 5h or the 7d one.
     pub fn binding_pct(&self) -> Option<f32> {
@@ -94,7 +103,7 @@ impl Account {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Win {
     FiveHour,
     SevenDay,
@@ -144,7 +153,7 @@ impl Window {
     }
 }
 
-fn now_epoch() -> i64 {
+pub fn now_epoch() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -155,7 +164,7 @@ fn now_epoch() -> i64 {
 /// ("2026-08-19T20:30:00.386497+00:00", or with a "Z"). Anything it cannot
 /// fully parse yields `None`, which every caller reads as "no idea" and never
 /// as "expired" — a misread must not fake free quota.
-fn epoch_of(ts: &str) -> Option<i64> {
+pub fn epoch_of(ts: &str) -> Option<i64> {
     let num = |a: usize, z: usize| ts.get(a..z)?.parse::<i64>().ok();
     let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     let (hour, min, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);

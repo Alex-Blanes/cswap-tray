@@ -136,6 +136,10 @@ elige como destino.
 El hueco entre `switch_at_pct` y `return_below_pct` es la histéresis: sin él,
 una cuenta rondando el umbral provocaría un ida y vuelta continuo.
 
+También se da una cuenta por agotada al 100 %, y así sale en el icono, en cuanto
+Claude Code avisa en una transcripción (`~/.claude/projects`) de su límite de 5 h o
+de 7 d: `cswap` puede quedarse minutos en el 99 % si la API de uso lo frena.
+
 > **No lo combines con `cswap auto`.** Ese motor no tiene cuenta preferida: su
 > estrategia `best` salta a la que más cuota tenga y se queda ahí. Con los dos
 > en marcha, cada uno desharía los cambios del otro.
@@ -228,8 +232,12 @@ contenga `filter` aparece en el menú del icono del NAS en la siguiente lectura.
 cada uno:
 
 - **Cuentas**: clic para cambiar. El cambio manual pausa `cswap-preferida` en
-  ese contenedor; si no, volvería a la preferida en menos de un minuto.
-- **Auto**: pausa o reanuda ese demonio.
+  ese contenedor; si no, volvería a la preferida en menos de un minuto. Sigue
+  encendido si la cuenta que dejas está en su límite: él habría hecho lo mismo.
+- **Auto**: pausa o reanuda ese demonio. Además del umbral, deja la cuenta en
+  cuanto Claude Code avisa en una transcripción de su límite de 5 h o de 7 d:
+  `cswap` puede quedarse minutos en el 99 % si la API de uso lo frena. Comprueba
+  cada minuto; *Actualizar ahora* le hace comprobar al momento.
 - **Preferida**: a qué cuenta vuelve el automático. La primera vez instala la
   versión del script que lee la preferencia de `~/.config/cswap-preferida.json`
   (deja la anterior como `.bak`); después basta con escribir ese fichero.
@@ -240,6 +248,20 @@ cada uno:
 La sesión que ya esté abierta coge la cuenta nueva en el siguiente mensaje:
 `cswap switch` escribe `.credentials.json` y Claude Code suelta el token
 cacheado.
+
+### Mantener cswap al día
+
+`scripts/cswap-actualizar`, que cron lanza a diario en el host del NAS, instala el
+claude-swap más nuevo que lleve una semana publicado y lo prueba: las cuentas, el
+JSON que leen la bandeja y el demonio, y un cambio a la cuenta que ya está activa.
+Si falla, vuelve atrás versión a versión (hasta cinco) hasta una que funcione, y no
+reintenta la mala. Avisa con `claude-aviso` si ha tenido que volver atrás o si no
+funciona ninguna. `cswap-actualizar --selftest` pasa sus pruebas.
+
+En Windows el mismo script corre como tarea programada diaria, `cswap-actualizar`,
+que instala `deploy-windows.sh`. Cierra la bandeja mientras cambia de versión, porque
+bloquea los ficheros, y la vuelve a abrir. Avisa a través de `ssh nas` y deja su
+registro en `%LOCALAPPDATA%\cswap-actualizar\registro.log`.
 
 ## Precalentar la cuenta de reserva
 
@@ -334,6 +356,7 @@ así que sondear no dispara llamadas a la API.
 |---|---|
 | `src/cswap.rs` | Invocar el CLI y deserializar `list --json` (schemaVersion 1) |
 | `src/auto.rs` | Política de cambio automático: función pura sobre la instantánea |
+| `src/limits.rs` | Límites que Claude Code avisa en sus transcripciones, antes que `cswap` |
 | `src/prewarm.rs` | Detección de reserva fría y de que el mensaje ha aterrizado |
 | `src/deepseek.rs` | Ajustes de DeepSeek por sesión y el lanzador `claude-ds` |
 | `src/nas.rs` | Contenedores del NAS por SSH: cuentas, preferida y DeepSeek |

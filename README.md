@@ -134,6 +134,10 @@ cannot be read is never picked as a target.
 The gap between `switch_at_pct` and `return_below_pct` is the hysteresis:
 without it, an account hovering around the threshold would flap constantly.
 
+An account also counts as 100% spent, on the icon too, as soon as Claude Code
+reports its 5h or 7d limit in a transcript (`~/.claude/projects`): `cswap` can lag
+at 99% for minutes while the usage API throttles it.
+
 > **Do not combine it with `cswap auto`.** That engine has no preferred
 > account: its `best` strategy jumps to whichever has the most quota and stays
 > there. With both running, each would undo the other's switches.
@@ -223,8 +227,12 @@ in the NAS icon's menu on the next read. Inside each one:
 
 - **Accounts**: click to switch. A manual switch pauses `cswap-preferida` in
   that container; otherwise it would move back to the preferred one within a
-  minute.
-- **Auto**: pause or resume that daemon.
+  minute. It stays on when the account you leave is at its limit, which is what
+  it would have done itself.
+- **Auto**: pause or resume that daemon. Besides the threshold, it leaves the
+  account as soon as Claude Code reports its 5h or 7d limit in a transcript:
+  `cswap` can lag at 99% for minutes while the usage API throttles it. It checks
+  every minute; *Refresh now* makes it check at once.
 - **Preferred**: where its auto-switcher returns to. The first time it installs
   the version of the script that reads the preference from
   `~/.config/cswap-preferida.json` (the previous one is kept as `.bak`); after
@@ -236,6 +244,20 @@ in the NAS icon's menu on the next read. Inside each one:
 A session that is already open picks the new account up on its next message:
 `cswap switch` writes `.credentials.json` and Claude Code drops the cached
 token.
+
+### Keeping cswap up to date
+
+`scripts/cswap-actualizar`, run daily by cron on the NAS host, installs the newest
+claude-swap that has been out for a week and checks it: the accounts, the JSON the
+tray and the daemon read, and a switch to the account already active. If that fails
+it goes back version by version (up to five) until one works, and never retries the
+bad one. It notifies through `claude-aviso` when it had to go back, or when nothing
+works. `cswap-actualizar --selftest` runs its tests.
+
+On Windows the same script runs as a daily scheduled task, `cswap-actualizar`, which
+`deploy-windows.sh` installs. It closes the tray while it changes version, because the
+tray holds the files, and opens it again. Its notices go through `ssh nas`, and its log
+is `%LOCALAPPDATA%\cswap-actualizar\registro.log`.
 
 ## Prewarming the reserve
 
@@ -327,6 +349,7 @@ polling does not trigger API calls.
 |---|---|
 | `src/cswap.rs` | Invoke the CLI and deserialize `list --json` (schemaVersion 1) |
 | `src/auto.rs` | Auto-switch policy: a pure function over the snapshot |
+| `src/limits.rs` | Limits Claude Code reported in its transcripts, ahead of `cswap` |
 | `src/prewarm.rs` | Cold-reserve detection and message-landed evidence |
 | `src/deepseek.rs` | Per-session DeepSeek settings and the `claude-ds` launcher |
 | `src/nas.rs` | NAS containers over SSH: accounts, preferred and DeepSeek |

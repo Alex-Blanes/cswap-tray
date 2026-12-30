@@ -16,6 +16,7 @@ mod cswap;
 mod deepseek;
 mod i18n;
 mod icon;
+mod limits;
 mod nas;
 mod prewarm;
 
@@ -41,6 +42,8 @@ enum Cmd {
     Refresh,
     Switch(Option<u32>),
     NasRefresh,
+    /// The same reading, after a pass of the auto-switchers.
+    NasCheck,
     NasSwitch {
         container: String,
         account: u32,
@@ -239,6 +242,7 @@ fn spawn_worker(
     let nas_period = Duration::from_secs(nas_cfg.refresh_seconds.clamp(10, 3600));
     std::thread::spawn(move || {
         let mut last_nas: Option<Instant> = None;
+        let mut limits = limits::Limits::new();
         loop {
             let cmd = match cmd_rx.recv_timeout(period) {
                 Ok(c) => Some(c),
@@ -247,6 +251,7 @@ fn spawn_worker(
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             };
             let mut refresh_nas = false;
+            let mut check_nas = false;
             match cmd {
                 Some(Cmd::Switch(target)) => {
                     if let Err(e) = cswap::switch(target) {
@@ -257,11 +262,15 @@ fn spawn_worker(
                     }
                 }
                 Some(Cmd::NasRefresh) => refresh_nas = true,
+                Some(Cmd::NasCheck) => {
+                    refresh_nas = true;
+                    check_nas = true;
+                }
                 Some(Cmd::NasSwitch { container, account }) => {
                     match nas::switch(&nas_cfg, &container, account) {
-                        Ok(()) => notify(
+                        Ok(auto) => notify(
                             &lang.nas_switched_title(&container),
-                            &lang.nas_switched_body(account),
+                            &lang.nas_switched_body(account, auto),
                         ),
                         Err(e) => {
                             notify(lang.nas_failed(), &container);
@@ -310,10 +319,14 @@ fn spawn_worker(
             if nas_cfg.enabled()
                 && (refresh_nas || last_nas.is_none_or(|t| t.elapsed() >= nas_period))
             {
-                let _ = nas_tx.send(nas::list(&nas_cfg));
+                let _ = nas_tx.send(nas::list(&nas_cfg, check_nas));
                 last_nas = Some(Instant::now());
             }
-            if snap_tx.send(cswap::list()).is_err() {
+            let snap = cswap::list().map(|mut s| {
+                limits.apply(&mut s.accounts);
+                s
+            });
+            if snap_tx.send(snap).is_err() {
                 break;
             }
         }
@@ -411,7 +424,7 @@ fn run_message_loop(
                 "tui" => cswap::open_tui(),
                 "config" => open_config(),
                 "nas:refresh" => {
-                    let _ = cmd_tx.send(Cmd::NasRefresh);
+                    let _ = cmd_tx.send(Cmd::NasCheck);
                 }
                 "auto:toggle" => {
                     cfg.auto.enabled = !cfg.auto.enabled;
