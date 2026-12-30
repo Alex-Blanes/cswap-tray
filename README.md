@@ -134,6 +134,10 @@ cannot be read is never picked as a target.
 The gap between `switch_at_pct` and `return_below_pct` is the hysteresis:
 without it, an account hovering around the threshold would flap constantly.
 
+An account also counts as 100% spent, on the icon too, as soon as Claude Code
+reports its 5h or 7d limit in a transcript (`~/.claude/projects`): `cswap` can lag
+at 99% for minutes while the usage API throttles it.
+
 > **Do not combine it with `cswap auto`.** That engine has no preferred
 > account: its `best` strategy jumps to whichever has the most quota and stays
 > there. With both running, each would undo the other's switches.
@@ -345,6 +349,7 @@ polling does not trigger API calls.
 |---|---|
 | `src/cswap.rs` | Invoke the CLI and deserialize `list --json` (schemaVersion 1) |
 | `src/auto.rs` | Auto-switch policy: a pure function over the snapshot |
+| `src/limits.rs` | Limits Claude Code reported in its transcripts, ahead of `cswap` |
 | `src/prewarm.rs` | Cold-reserve detection and message-landed evidence |
 | `src/deepseek.rs` | Per-session DeepSeek settings and the `claude-ds` launcher |
 | `src/nas.rs` | NAS containers over SSH: accounts, preferred and DeepSeek |

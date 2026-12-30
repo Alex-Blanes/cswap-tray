@@ -16,6 +16,7 @@ mod cswap;
 mod deepseek;
 mod i18n;
 mod icon;
+mod limits;
 mod nas;
 mod prewarm;
 
@@ -241,6 +242,7 @@ fn spawn_worker(
     let nas_period = Duration::from_secs(nas_cfg.refresh_seconds.clamp(10, 3600));
     std::thread::spawn(move || {
         let mut last_nas: Option<Instant> = None;
+        let mut limits = limits::Limits::new();
         loop {
             let cmd = match cmd_rx.recv_timeout(period) {
                 Ok(c) => Some(c),
@@ -320,7 +322,11 @@ fn spawn_worker(
                 let _ = nas_tx.send(nas::list(&nas_cfg, check_nas));
                 last_nas = Some(Instant::now());
             }
-            if snap_tx.send(cswap::list()).is_err() {
+            let snap = cswap::list().map(|mut s| {
+                limits.apply(&mut s.accounts);
+                s
+            });
+            if snap_tx.send(snap).is_err() {
                 break;
             }
         }

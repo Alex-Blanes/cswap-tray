@@ -136,6 +136,10 @@ elige como destino.
 El hueco entre `switch_at_pct` y `return_below_pct` es la histéresis: sin él,
 una cuenta rondando el umbral provocaría un ida y vuelta continuo.
 
+También se da una cuenta por agotada al 100 %, y así sale en el icono, en cuanto
+Claude Code avisa en una transcripción (`~/.claude/projects`) de su límite de 5 h o
+de 7 d: `cswap` puede quedarse minutos en el 99 % si la API de uso lo frena.
+
 > **No lo combines con `cswap auto`.** Ese motor no tiene cuenta preferida: su
 > estrategia `best` salta a la que más cuota tenga y se queda ahí. Con los dos
 > en marcha, cada uno desharía los cambios del otro.
@@ -352,6 +356,7 @@ así que sondear no dispara llamadas a la API.
 |---|---|
 | `src/cswap.rs` | Invocar el CLI y deserializar `list --json` (schemaVersion 1) |
 | `src/auto.rs` | Política de cambio automático: función pura sobre la instantánea |
+| `src/limits.rs` | Límites que Claude Code avisa en sus transcripciones, antes que `cswap` |
 | `src/prewarm.rs` | Detección de reserva fría y de que el mensaje ha aterrizado |
 | `src/deepseek.rs` | Ajustes de DeepSeek por sesión y el lanzador `claude-ds` |
 | `src/nas.rs` | Contenedores del NAS por SSH: cuentas, preferida y DeepSeek |
