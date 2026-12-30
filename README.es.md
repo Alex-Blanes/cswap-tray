@@ -228,8 +228,12 @@ contenga `filter` aparece en el menú del icono del NAS en la siguiente lectura.
 cada uno:
 
 - **Cuentas**: clic para cambiar. El cambio manual pausa `cswap-preferida` en
-  ese contenedor; si no, volvería a la preferida en menos de un minuto.
-- **Auto**: pausa o reanuda ese demonio.
+  ese contenedor; si no, volvería a la preferida en menos de un minuto. Sigue
+  encendido si la cuenta que dejas está en su límite: él habría hecho lo mismo.
+- **Auto**: pausa o reanuda ese demonio. Además del umbral, deja la cuenta en
+  cuanto Claude Code avisa en una transcripción de su límite de 5 h o de 7 d:
+  `cswap` puede quedarse minutos en el 99 % si la API de uso lo frena. Comprueba
+  cada minuto; *Actualizar ahora* le hace comprobar al momento.
 - **Preferida**: a qué cuenta vuelve el automático. La primera vez instala la
   versión del script que lee la preferencia de `~/.config/cswap-preferida.json`
   (deja la anterior como `.bak`); después basta con escribir ese fichero.

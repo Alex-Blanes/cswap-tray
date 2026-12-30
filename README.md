@@ -223,8 +223,12 @@ in the NAS icon's menu on the next read. Inside each one:
 
 - **Accounts**: click to switch. A manual switch pauses `cswap-preferida` in
   that container; otherwise it would move back to the preferred one within a
-  minute.
-- **Auto**: pause or resume that daemon.
+  minute. It stays on when the account you leave is at its limit, which is what
+  it would have done itself.
+- **Auto**: pause or resume that daemon. Besides the threshold, it leaves the
+  account as soon as Claude Code reports its 5h or 7d limit in a transcript:
+  `cswap` can lag at 99% for minutes while the usage API throttles it. It checks
+  every minute; *Refresh now* makes it check at once.
 - **Preferred**: where its auto-switcher returns to. The first time it installs
   the version of the script that reads the preference from
   `~/.config/cswap-preferida.json` (the previous one is kept as `.bak`); after

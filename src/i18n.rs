@@ -258,15 +258,21 @@ impl Lang {
             format!("NAS · {container}")
         )
     }
-    pub fn nas_switched_body(self, account: u32) -> String {
+    pub fn nas_switched_body(self, account: u32, auto: bool) -> String {
+        let state = match (self, auto) {
+            (Lang::En, true) => "still on",
+            (Lang::En, false) => "paused",
+            (Lang::Es, true) => "sigue encendido",
+            (Lang::Es, false) => "pausado",
+        };
         s!(
             self,
             format!(
-                "Account {account} is active and auto-switch is paused. \
+                "Account {account} is active; auto-switch: {state}. \
                  Open sessions pick it up on their next message."
             ),
             format!(
-                "Cuenta {account} activa y automático pausado. \
+                "Cuenta {account} activa; automático: {state}. \
                  Las sesiones abiertas la cogen en el siguiente mensaje."
             )
         )
@@ -310,7 +316,7 @@ impl Lang {
             &[
                 "One container per project on the NAS.",
                 "Switching here applies to that container only.",
-                "A manual switch pauses its auto (preferred) daemon.",
+                "A manual switch pauses its auto, unless the account was at its limit.",
                 "An open session takes it on the next message.",
                 "Preferred: where its auto-switcher returns to.",
                 "DeepSeek: opens a paid session in that container.",
@@ -318,7 +324,7 @@ impl Lang {
             &[
                 "Un contenedor por proyecto en el NAS.",
                 "Cambiar aquí afecta solo a ese contenedor.",
-                "El cambio manual pausa su automático (preferida).",
+                "El cambio manual pausa su automático, salvo si la cuenta estaba en su límite.",
                 "La sesión abierta la coge en el siguiente mensaje.",
                 "Preferida: a dónde vuelve su cambio automático.",
                 "DeepSeek: abre una sesión de pago en ese contenedor.",

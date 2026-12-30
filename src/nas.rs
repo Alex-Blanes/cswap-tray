@@ -12,7 +12,8 @@
 //!
 //! Switching pauses `cswap-preferida` first. That daemon puts the preferred
 //! account back within a minute, so a manual switch that left it running would
-//! look broken.
+//! look broken. The exception is leaving an account at its limit: the daemon
+//! would have done the same, so it stays on.
 
 use crate::config::NasCfg;
 use crate::cswap::{Account, Snapshot as CswapSnapshot};
@@ -40,6 +41,10 @@ const DAEMON_RUNNING: &str =
     r#"pgrep -f "^python3 $HOME/.local/bin/[c]swap-preferida" >/dev/null 2>&1"#;
 const DAEMON_STOP: &str =
     r#"pkill -f "^python3 $HOME/.local/bin/[c]swap-preferida" >/dev/null 2>&1 || true"#;
+
+/// One pass of the auto-switcher right now, where it is on: what "Refresh now"
+/// adds, so an account at its limit is left without waiting for the next pass.
+const CHECK: &str = r#"cswap-preferida --once >>"$HOME/.cache/cswap-preferida.log" 2>&1 || true"#;
 
 /// What every target reports: its accounts, whether its daemon runs, and that
 /// daemon's settings, in the `===CSWAP` / `AUTO=` protocol [`parse`] reads.
@@ -71,7 +76,7 @@ pub struct Container {
 
 /// What `list` runs on the NAS. The filter is applied server-side so only the
 /// matching containers pay a `docker exec`.
-fn list_script(cfg: &NasCfg) -> String {
+fn list_script(cfg: &NasCfg, check: bool) -> String {
     let docker = docker(cfg);
     let filter = safe_filter(&cfg.filter);
     let only = if filter.is_empty() {
@@ -79,7 +84,11 @@ fn list_script(cfg: &NasCfg) -> String {
     } else {
         format!("case \"$name:$image\" in *\"{filter}\"*) ;; *) continue;; esac\n")
     };
-    let info = shq(INFO);
+    let info = if check {
+        shq(&format!("if {DAEMON_RUNNING}; then {CHECK}; fi\n{INFO}"))
+    } else {
+        shq(INFO)
+    };
     format!(
         "set -e\n\
          if command -v cswap >/dev/null 2>&1; then\n\
@@ -203,13 +212,28 @@ fn ssh_stdin(cfg: &NasCfg, script: &str, input: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn list(cfg: &NasCfg) -> Result<Snapshot, String> {
-    Ok(parse(&ssh(cfg, &list_script(cfg))?))
+/// Reads every target; with `check`, their auto-switchers take a pass first.
+pub fn list(cfg: &NasCfg, check: bool) -> Result<Snapshot, String> {
+    Ok(parse(&ssh(cfg, &list_script(cfg, check))?))
 }
 
-pub fn switch(cfg: &NasCfg, container: &str, account: u32) -> Result<(), String> {
-    ssh(cfg, &run(cfg, container, &format!("{DAEMON_STOP}\ncswap switch {account}")))
-        .map(|_| ())
+/// Switches by hand and returns whether the auto-switcher is still running.
+pub fn switch(cfg: &NasCfg, container: &str, account: u32) -> Result<bool, String> {
+    ssh(cfg, &run(cfg, container, &switch_script(account)))
+        .map(|out| out.lines().any(|l| l.trim() == "AUTO=1"))
+}
+
+/// The `grep` is for a target with an older daemon: it ignores unknown
+/// arguments, so `--keeps` would start its endless loop instead of answering.
+fn switch_script(account: u32) -> String {
+    format!(
+        r#"b="$HOME/.local/bin/cswap-preferida"
+if ! grep -qs -e --keeps "$b" || ! "$b" --keeps {account}; then
+{DAEMON_STOP}
+fi
+cswap switch {account} || exit
+if {DAEMON_RUNNING}; then echo AUTO=1; else echo AUTO=0; fi"#
+    )
 }
 
 pub fn set_auto(cfg: &NasCfg, container: &str, on: bool) -> Result<(), String> {
@@ -435,9 +459,26 @@ AUTO=0
         assert!(start_daemon(&cfg, HOST).ends_with('&'));
         assert!(start_daemon(&cfg, "claude-code").contains("exec -d 'claude-code'"));
         // The NAS block comes first and only when the NAS has its own cswap.
-        let script = list_script(&cfg);
+        let script = list_script(&cfg, false);
         assert!(script.find(HOST).unwrap() < script.find("ps --format").unwrap());
         assert!(script.contains("command -v cswap"));
+    }
+
+    #[test]
+    fn only_an_explicit_refresh_runs_the_auto_switcher() {
+        let cfg = NasCfg::default();
+        assert!(!list_script(&cfg, false).contains("--once"));
+        // The host and the containers alike.
+        assert_eq!(list_script(&cfg, true).matches("--once").count(), 2);
+    }
+
+    #[test]
+    fn a_manual_switch_asks_before_pausing_the_daemon() {
+        assert!(PREFERIDA.contains("--keeps"));
+        let script = switch_script(2);
+        let ask = script.find("--keeps 2").unwrap();
+        let stop = script.find("pkill").unwrap();
+        assert!(ask < stop && stop < script.find("cswap switch 2").unwrap());
     }
 
     #[test]

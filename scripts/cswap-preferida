@@ -6,19 +6,26 @@ preferida en cuanto baja de RETURN_BELOW (la histéresis evita el ida y vuelta).
 sabe volver: su `best` se queda donde haya más cuota. Por eso la decisión se toma aquí y solo el
 cambio se delega en `cswap switch`. Misma regla que cswap-tray/src/auto.rs.
 
+La lectura de cswap puede quedarse en el 99 % con la cuenta ya agotada (la API de uso limita las
+consultas), así que también cuenta como 100 % el aviso de límite que Claude Code deja en sus
+transcripciones.
+
 La preferida y los umbrales se leen de ~/.config/cswap-preferida.json en cada pasada, para que la
 bandeja pueda cambiarlos sin reiniciar esto. Sin fichero valen los valores de aquí abajo.
 
     cswap-preferida              bucle cada INTERVAL segundos
     cswap-preferida --once       una pasada (sin memoria del cooldown)
     cswap-preferida --dry-run    dice lo que haría, sin cambiar
+    cswap-preferida --keeps N    sale con 0 si un cambio a mano a la cuenta N no debe pausar el bucle
     cswap-preferida --selftest   comprueba la regla
 """
 import fcntl
+import glob
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -29,6 +36,10 @@ PREFERRED = ""
 SWITCH_AT, RETURN_BELOW = 95.0, 80.0
 COOLDOWN, INTERVAL = 300, 60
 CONFIG = os.path.expanduser("~/.config/cswap-preferida.json")
+TRANSCRIPTS = os.path.expanduser("~/.claude/projects")
+WINDOWS = {"five_hour": "fiveHour", "seven_day": "sevenDay"}
+LOOKBACK = 5 * 3600  # al arrancar: lo que dura la ventana corta
+TAIL = 1 << 20  # hay transcripciones de cientos de MB, y el aviso queda al final
 
 
 def settings():
@@ -44,6 +55,48 @@ def settings():
                 float(c.get("return_below", RETURN_BELOW)))
     except (AttributeError, TypeError, ValueError):
         return PREFERRED, SWITCH_AT, RETURN_BELOW
+
+
+def limit_hits(since, root=TRANSCRIPTS):
+    """{(ventana, reinicio)} de los avisos de límite en las transcripciones tocadas desde `since`."""
+    hits = set()
+    for path in glob.iglob(os.path.join(glob.escape(root), "**", "*.jsonl"), recursive=True):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - TAIL))
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if b'"rate_limit"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+                if entry.get("error") == "rate_limit":
+                    q = entry["quotaLimits"]
+                    if q["status"] == "rejected" and q["rateLimitType"] in WINDOWS:
+                        hits.add((WINDOWS[q["rateLimitType"]], float(q["resetsAt"])))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue  # línea cortada, o un 429 sin datos de cuota
+    return hits
+
+
+def apply_hits(accounts, hits):
+    """Pone al 100 % la ventana que Claude Code ha dado por agotada.
+
+    El aviso no dice la cuenta: se reconoce por la hora de reinicio.
+    shortcut: dos cuentas con el mismo reinicio se darían las dos por agotadas y no habría cambio;
+    si llega a pasar, apuntar qué cuenta estaba activa al ver el aviso.
+    """
+    for acc in accounts:
+        usage = acc.get("usage") or acc.get("lastGoodUsage") or {}
+        for window, reset in hits:
+            w = usage.get(window)
+            if isinstance(w, dict) and w.get("resetsAt") and abs(
+                    datetime.fromisoformat(w["resetsAt"]).timestamp() - reset) < 60:
+                w["pct"] = 100.0
 
 
 def pct(acc, window):
@@ -88,6 +141,22 @@ def decide(accounts, preferred=PREFERRED, switch_at=SWITCH_AT, return_below=RETU
     return min(cands, key=binding)["number"] if cands else None
 
 
+def keeps_auto(accounts, target, preferred, switch_at, return_below):
+    """Un cambio a mano no pausa el bucle si la activa está en su límite y el bucle no lo desharía."""
+    active = next((a for a in accounts if a.get("active")), None)
+    b = binding(active) if active else None
+    if b is None or b < switch_at:
+        return False
+    after = [{**a, "active": a["number"] == target} for a in accounts]
+    return decide(after, preferred, switch_at, return_below) is None
+
+
+def read_accounts():
+    out = subprocess.run(["cswap", "list", "--json"], capture_output=True, text=True,
+                         timeout=120, check=True).stdout
+    return json.loads(out)["accounts"]
+
+
 def selftest():
     def acc(n, email, active, five, seven, status="ok"):
         return {"number": n, "email": email, "active": active, "usageStatus": status,
@@ -115,12 +184,54 @@ def selftest():
     # La preferida se puede cambiar sin tocar el código.
     assert decide([acc(1, "nueva@x.com", False, 0, 0), acc(2, p, True, 50, 40)],
                   "nueva@x.com") == 1
+    # cswap clavado en el 99 % y Claude Code avisando del límite: manda el aviso.
+    reset = 4102444800  # 2100-01-01T00:00:00Z
+    stuck = [acc(1, p, True, 99, 49), acc(2, w, False, 0, 11)]
+    stuck[0]["usage"]["fiveHour"]["resetsAt"] = "2100-01-01T00:00:00+00:00"
+    stuck[1]["usage"]["fiveHour"]["resetsAt"] = "2100-01-01T03:00:00+00:00"
+
+    def notice(**quota):
+        return json.dumps({"error": "rate_limit", "quotaLimits": {
+            "status": "rejected", "rateLimitType": "five_hour", "resetsAt": reset, **quota}})
+    with tempfile.TemporaryDirectory() as root:
+        os.mkdir(os.path.join(root, "proyecto"))
+        with open(os.path.join(root, "proyecto", "s.jsonl"), "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                '"rate_limit"} línea cortada',
+                json.dumps({"error": "rate_limit"}),
+                notice(rateLimitType="seven_day_opus"),
+                json.dumps({"toolUseResult": notice(resetsAt=1)}),  # citado, no es un aviso
+                notice()]))
+        hits = limit_hits(0, root)
+        assert hits == {("fiveHour", float(reset))}, hits
+        assert limit_hits(time.time() + 60, root) == set(), "no relee lo que no ha cambiado"
+    assert decide(stuck, p, 100) is None
+    apply_hits(stuck, hits)
+    assert decide(stuck, p, 100) == 2
+    assert binding(stuck[1]) == 11, "el aviso es de una sola cuenta"
+    # Tras el cambio no vuelve a la agotada aunque su lectura se quedara baja.
+    low = [acc(1, p, False, 60, 49), acc(2, w, True, 5, 11)]
+    low[0]["usage"]["fiveHour"]["resetsAt"] = "2100-01-01T00:00:00+00:00"
+    assert decide(low, p, 100) == 1
+    apply_hits(low, hits)
+    assert decide(low, p, 100) is None
+    # A mano: solo sigue en marcha si se deja una cuenta en su límite por otra con hueco.
+    assert keeps_auto(stuck, 2, p, 100, 80)
+    assert not keeps_auto([acc(1, p, True, 99, 49), acc(2, w, False, 0, 11)], 2, p, 100, 80)
+    assert not keeps_auto([acc(1, p, True, None, None), acc(2, w, False, 0, 11)], 2, p, 100, 80)
+    three = [acc(1, p, False, 10, 10), acc(2, w, True, 100, 11), acc(3, "z@x.com", False, 0, 0)]
+    assert not keeps_auto(three, 3, p, 100, 80), "el bucle se iría a la preferida"
     print("selftest ok")
 
 
 def main():
     if "--selftest" in sys.argv:
         return selftest()
+    if "--keeps" in sys.argv:
+        accounts = read_accounts()
+        apply_hits(accounts, limit_hits(time.time() - LOOKBACK))
+        target = int(sys.argv[sys.argv.index("--keeps") + 1])
+        sys.exit(0 if keeps_auto(accounts, target, *settings()) else 1)
     once, dry = "--once" in sys.argv, "--dry-run" in sys.argv
     if not once:
         # Lo arrancan el entrypoint, luvus-arranque y la bandeja: si ya corre otro bucle, salir.
@@ -131,12 +242,17 @@ def main():
         except BlockingIOError:
             return
     last_switch = 0.0
+    hits, since = set(), time.time() - LOOKBACK
     while True:
         try:
             preferred, switch_at, return_below = settings()
-            out = subprocess.run(["cswap", "list", "--json"], capture_output=True, text=True,
-                                 timeout=120, check=True).stdout
-            target = decide(json.loads(out)["accounts"], preferred, switch_at, return_below)
+            accounts = read_accounts()
+            # Se recuerdan hasta su reinicio, para no volver antes a la cuenta agotada.
+            now = time.time()
+            hits = {h for h in hits | limit_hits(since) if h[1] > now}
+            since = now
+            apply_hits(accounts, hits)
+            target = decide(accounts, preferred, switch_at, return_below)
             if target is not None and time.time() - last_switch >= COOLDOWN:
                 print(f"{datetime.now():%F %T} cambio a la cuenta {target}"
                       f"{' (dry-run)' if dry else ''}", flush=True)
