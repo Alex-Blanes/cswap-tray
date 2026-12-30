@@ -10,8 +10,9 @@ set -eu
 host=${1:?usage: deploy-windows.sh user@host}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 scp -q -o BatchMode=yes "$repo/dist/cswap-tray.exe" "$repo/scripts/install-autostart.ps1" \
-    "$repo/scripts/start-tray.ps1" "$host:AppData/Local/Temp/"
-for script in 'install-autostart.ps1 -ExePath %TEMP%\cswap-tray.exe' 'start-tray.ps1'; do
+    "$repo/scripts/start-tray.ps1" "$repo/scripts/install-cswap-actualizar.ps1" \
+    "$repo/scripts/cswap-actualizar" "$host:AppData/Local/Temp/"
+for script in 'install-autostart.ps1 -ExePath %TEMP%\cswap-tray.exe' 'install-cswap-actualizar.ps1' 'start-tray.ps1'; do
     ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" \
         "powershell -NoProfile -ExecutionPolicy Bypass -File %TEMP%\\$script"
 done

@@ -250,6 +250,11 @@ it goes back version by version (up to five) until one works, and never retries 
 bad one. It notifies through `claude-aviso` when it had to go back, or when nothing
 works. `cswap-actualizar --selftest` runs its tests.
 
+On Windows the same script runs as a daily scheduled task, `cswap-actualizar`, which
+`deploy-windows.sh` installs. It closes the tray while it changes version, because the
+tray holds the files, and opens it again. Its notices go through `ssh nas`, and its log
+is `%LOCALAPPDATA%\cswap-actualizar\registro.log`.
+
 ## Prewarming the reserve
 
 An account's 5h window **is opened by its first message** — not by the login or

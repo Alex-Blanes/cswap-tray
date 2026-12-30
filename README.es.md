@@ -254,6 +254,11 @@ Si falla, vuelve atrás versión a versión (hasta cinco) hasta una que funcione
 reintenta la mala. Avisa con `claude-aviso` si ha tenido que volver atrás o si no
 funciona ninguna. `cswap-actualizar --selftest` pasa sus pruebas.
 
+En Windows el mismo script corre como tarea programada diaria, `cswap-actualizar`,
+que instala `deploy-windows.sh`. Cierra la bandeja mientras cambia de versión, porque
+bloquea los ficheros, y la vuelve a abrir. Avisa a través de `ssh nas` y deja su
+registro en `%LOCALAPPDATA%\cswap-actualizar\registro.log`.
+
 ## Precalentar la cuenta de reserva
 
 La ventana de 5 h de una cuenta **la abre su primer mensaje** — no el login ni

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Actualiza claude-swap (cswap) y, si la versión nueva falla, vuelve atrás hasta una que funcione.
 
-Lo lanza cron una vez al día. cswap maneja las credenciales de las cuentas, así que solo instala
+Lo lanza una vez al día cron en el NAS y una tarea programada en Windows, donde además cierra la
+bandeja mientras cambia de versión, porque bloquea los ficheros. cswap maneja las credenciales de las cuentas, así que solo instala
 versiones (suyas y de sus dependencias) publicadas hace más de MARGEN: da tiempo a que se retire una
 rota o comprometida. Una versión que falla se apunta en MALAS y no se reintenta; la siguiente, sí.
 
@@ -15,22 +16,34 @@ Quedan en COPIA, tal como estaban antes del último cambio de versión.
 import glob
 import json
 import os
+import platform
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 
 MARGEN = "7 days"
 ATRAS = 5  # versiones anteriores que se prueban antes de rendirse
 INTENTOS, PAUSA = 3, 60  # `cswap list` a veces se cuelga: un fallo suelto no es una versión rota
 HOME = os.path.expanduser("~")
-DATOS = f"{HOME}/.local/share/claude-swap"
-ESTADO = f"{HOME}/.local/state/cswap-actualizar"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import msvcrt
+    DATOS = f"{HOME}/.claude-swap-backup"
+    ESTADO = f"{os.environ['LOCALAPPDATA']}/cswap-actualizar"
+    BANDEJA = f"{os.environ['LOCALAPPDATA']}/cswap-tray/cswap-tray.exe"
+else:
+    import fcntl
+    DATOS = f"{HOME}/.local/share/claude-swap"
+    ESTADO = f"{HOME}/.local/state/cswap-actualizar"
 MALAS, COPIA = f"{ESTADO}/malas", f"{ESTADO}/copia"
 # El PATH de cron no trae ~/.local/bin.
-os.environ["PATH"] = f"{HOME}/.local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"
+os.environ["PATH"] = os.pathsep.join([f"{HOME}/.local/bin", os.environ.get("PATH", "/usr/bin:/bin")])
+os.environ["PYTHONUTF8"] = "1"  # la salida de cswap, también en Windows
 
 
 def log(text):
@@ -38,8 +51,10 @@ def log(text):
 
 
 def run(*cmd, timeout=150, **kw):
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                         stdin=subprocess.DEVNULL, **kw)
+    if WINDOWS:
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+    out = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                         timeout=timeout, stdin=subprocess.DEVNULL, **kw)
     if out.returncode:
         raise RuntimeError(f"{' '.join(cmd[:3])}: {(out.stderr or out.stdout).strip()[-300:]}")
     return out.stdout
@@ -51,28 +66,77 @@ def carpeta():
 
 def version():
     """La instalada, leída del disco: vale aunque cswap no arranque."""
-    found = glob.glob(f"{carpeta()}/lib/python*/site-packages/claude_swap-*.dist-info")
+    lib = "Lib" if WINDOWS else "lib/python*"
+    found = glob.glob(f"{carpeta()}/{lib}/site-packages/claude_swap-*.dist-info")
     return os.path.basename(found[0])[len("claude_swap-"):-len(".dist-info")] if found else None
+
+
+def python(exe="python"):
+    return f"{carpeta()}/Scripts/{exe}.exe" if WINDOWS else f"{carpeta()}/bin/{exe}"
+
+
+def cswap(*args):
+    # En Windows, por pythonw, como la bandeja: el lanzador cswap.exe abre una consola.
+    return run(*([python("pythonw"), "-m", "claude_swap"] if WINDOWS else ["cswap"]), *args)
+
+
+def python_base():
+    """--python con la ruta real: uv apunta a una junction que Windows a veces rechaza (error 448)."""
+    if not WINDOWS:
+        return []
+    with open(f"{carpeta()}/pyvenv.cfg", encoding="utf-8") as f:
+        home = next(x.split("=", 1)[1].strip() for x in f if x.startswith("home"))
+    real = f"{os.path.realpath(home)}/python.exe"
+    return ["--python", real if os.path.exists(real) else f"{sys.base_prefix}/python.exe"]
 
 
 def objetivo():
     """La última versión con el margen cumplido, si es más nueva que la instalada."""
-    tool = carpeta()
     out = run("uv", "pip", "list", "--outdated", "--format", "json", "--exclude-newer", MARGEN,
-              "--python", f"{tool}/bin/python", cwd=tool)
+              "--python", python(), cwd=carpeta())
     return next((p["latest_version"] for p in json.loads(out) if p["name"] == "claude-swap"), None)
 
 
+@contextmanager
+def candado():
+    """El de cswap, para no pillar un cambio de cuenta a medias. Ocupado da error, y se reintenta."""
+    with open(f"{DATOS}/.lock", "a") as f:
+        if WINDOWS:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 def instala(req, *extra):
-    """Instala con el candado de cswap cogido, para no pillar un cambio de cuenta a medias."""
-    run("flock", "-w", "60", f"{DATOS}/.lock", "uv", "tool", "install", "--reinstall", *extra,
-        f"claude-swap{req}", timeout=600)
+    with candado():
+        run("uv", "tool", "install", "--reinstall", *python_base(), *extra, f"claude-swap{req}",
+            timeout=600)
     return version()
+
+
+@contextmanager
+def sin_bandeja():
+    """En Windows, con la bandeja cerrada; al terminar la vuelve a abrir si lo estaba."""
+    try:
+        if WINDOWS:
+            run("taskkill", "/F", "/IM", os.path.basename(BANDEJA))
+        abierta = WINDOWS
+    except RuntimeError:
+        abierta = False
+    try:
+        if abierta:
+            time.sleep(3)  # la lectura que tuviera a medias
+        yield
+    finally:
+        if abierta:
+            os.startfile(BANDEJA)
 
 
 def comprueba(antes):
     """Las cuentas que ve cswap. Lanza un error si no sirve para la bandeja o para el demonio."""
-    data = json.loads(run("cswap", "list", "--json"))
+    data = json.loads(cswap("list", "--json"))
     if data["schemaVersion"] != 1:
         raise ValueError(f"list --json va por el esquema {data['schemaVersion']}, no el 1")
     cuentas = {(a["number"], a["email"]) for a in data["accounts"]}
@@ -83,25 +147,29 @@ def comprueba(antes):
         if a["usageStatus"] == "ok" and not (usage.get("fiveHour") or usage.get("sevenDay")):
             raise ValueError(f"la cuenta {a['number']} viene sin ventanas de uso")
     # El demonio se traga sus errores: si entiende la lectura, siempre dice algo.
-    if not run("cswap-preferida", "--once", "--dry-run").strip():
+    if not WINDOWS and not run("cswap-preferida", "--once", "--dry-run").strip():
         raise ValueError("cswap-preferida no entiende la lectura")
     activa = next((a["number"] for a in data["accounts"] if a["active"]), None)
     if activa is not None:
-        run("cswap", "switch", str(activa))  # a la que ya está: recorre el cambio sin cambiar nada
+        cswap("switch", str(activa))  # a la que ya está: recorre el cambio sin cambiar nada
     return cuentas
 
 
-def prueba(antes=None):
-    """(cuentas, None) si cswap funciona; (None, motivo) si falla todas las veces."""
+def insiste(que, hacer, *args):
+    """(resultado, None), o (None, motivo) si falla todas las veces."""
     for i in range(INTENTOS):
         if i:
             time.sleep(PAUSA)
         try:
-            return comprueba(antes), None
+            return hacer(*args), None
         except Exception as error:
             motivo = f"{type(error).__name__}: {error}"
-            log(f"prueba {i + 1}/{INTENTOS} fallida: {motivo}")
+            log(f"{que}, intento {i + 1}/{INTENTOS}: {motivo}")
     return None, motivo
+
+
+def prueba(antes=None):
+    return insiste("probar", comprueba, antes)
 
 
 def copia_datos():
@@ -120,19 +188,22 @@ def malas():
 
 def aviso(titulo, texto, prioridad="default"):
     log(f"AVISO {titulo}: {texto}")
+    args = [f"{titulo} ({platform.node()})", texto, "package", prioridad]
     try:
-        run("claude-aviso", titulo, texto, "package", prioridad)
+        if WINDOWS:  # el token de ntfy está solo en el NAS
+            run("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "nas",
+                f".local/bin/claude-aviso {shlex.join(args)}")
+        else:
+            run("claude-aviso", *args)
     except Exception as error:
         log(f"el aviso no ha salido: {error}")
 
 
 def intenta(req, antes, *extra):
     """(versión instalada o None, motivo del fallo o None)."""
-    try:
-        v = instala(req, *extra)
-    except Exception as error:
-        log(f"no se pudo instalar claude-swap{req}: {error}")
-        return None, str(error)
+    v, motivo = insiste(f"instalar claude-swap{req}", instala, req, *extra)
+    if motivo:
+        return None, motivo
     motivo = prueba(antes)[1]
     log(f"{v}: {'falla' if motivo else 'funciona'}")
     return v, motivo
@@ -151,7 +222,11 @@ def actualiza():
     if not nueva and not motivo:
         log(f"{actual}: al día")
         return 0
+    with sin_bandeja():
+        return cambia(actual, nueva, antes, motivo)
 
+
+def cambia(actual, nueva, antes, motivo):
     copia_datos()
     rota = nueva or actual
     if nueva:
@@ -209,7 +284,7 @@ def selftest():
                 w["rotas"].discard(v)
             w["v"] = v
             return v
-        g.update(version=lambda: w["v"], instala=falso_instala, copia_datos=lambda: None,
+        g.update(PAUSA=0, sin_bandeja=nullcontext, version=lambda: w["v"], instala=falso_instala, copia_datos=lambda: None,
                  objetivo=lambda: nueva, aviso=lambda t, *a: w["avisos"].append(t),
                  prueba=lambda antes=None: (None, "rota") if w["v"] in w["rotas"] else ({1}, None))
         return actualiza(), w["v"], w["avisos"], malas()
@@ -229,4 +304,7 @@ def selftest():
 
 
 if __name__ == "__main__":
+    if sys.stdout is None:  # pythonw, desde la tarea programada
+        os.makedirs(ESTADO, exist_ok=True)
+        sys.stdout = sys.stderr = open(f"{ESTADO}/registro.log", "a", encoding="utf-8")
     sys.exit(selftest() if "--selftest" in sys.argv else actualiza())
