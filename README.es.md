@@ -245,6 +245,15 @@ La sesión que ya esté abierta coge la cuenta nueva en el siguiente mensaje:
 `cswap switch` escribe `.credentials.json` y Claude Code suelta el token
 cacheado.
 
+### Mantener cswap al día
+
+`scripts/cswap-actualizar`, que cron lanza a diario en el host del NAS, instala el
+claude-swap más nuevo que lleve una semana publicado y lo prueba: las cuentas, el
+JSON que leen la bandeja y el demonio, y un cambio a la cuenta que ya está activa.
+Si falla, vuelve atrás versión a versión (hasta cinco) hasta una que funcione, y no
+reintenta la mala. Avisa con `claude-aviso` si ha tenido que volver atrás o si no
+funciona ninguna. `cswap-actualizar --selftest` pasa sus pruebas.
+
 ## Precalentar la cuenta de reserva
 
 La ventana de 5 h de una cuenta **la abre su primer mensaje** — no el login ni

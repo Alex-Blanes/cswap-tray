@@ -241,6 +241,15 @@ A session that is already open picks the new account up on its next message:
 `cswap switch` writes `.credentials.json` and Claude Code drops the cached
 token.
 
+### Keeping cswap up to date
+
+`scripts/cswap-actualizar`, run daily by cron on the NAS host, installs the newest
+claude-swap that has been out for a week and checks it: the accounts, the JSON the
+tray and the daemon read, and a switch to the account already active. If that fails
+it goes back version by version (up to five) until one works, and never retries the
+bad one. It notifies through `claude-aviso` when it had to go back, or when nothing
+works. `cswap-actualizar --selftest` runs its tests.
+
 ## Prewarming the reserve
 
 An account's 5h window **is opened by its first message** — not by the login or
