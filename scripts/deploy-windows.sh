@@ -2,7 +2,7 @@
 # Installs dist/cswap-tray.exe (from build-windows.sh) on a Windows machine over
 # SSH and starts it on that user's desktop.
 #
-#   scripts/deploy-windows.sh alex-@192.168.1.132     # rbspc, at home
+#   scripts/deploy-windows.sh alex-@100.86.244.37      # rbspc, over Tailscale (its LAN IP is not fixed)
 #
 # Starting it straight from the SSH session would leave it in a session with no
 # desktop, so start-tray.ps1 goes through a one-off scheduled task instead.
